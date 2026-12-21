@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "去当牛马",
+  "version": "1.6.4",
+  "description": "在你已打开的职位列表内按城市和关键词找岗位。可先看名单或确认后批量沟通，按需尝试发送站内附件。",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.zhipin.com/web/geek/job*",
+        "https://www.zhipin.com/web/geek/search*",
+        "https://www.zhipin.com/web/geek/recommend*"
+      ],
+      "js": [
+        "rules.js",
+        "panel.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "permissions": [
+    "storage"
+  ],
+  "minimum_chrome_version": "106",
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "action": {
+    "default_title": "去当牛马 · 展开职位面板",
+    "default_icon": {
+      "16": "qu-16.png",
+      "32": "qu-32.png",
+      "48": "qu-48.png"
+    }
+  },
+  "short_name": "去当牛马",
+  "icons": {
+    "16": "qu-16.png",
+    "32": "qu-32.png",
+    "48": "qu-48.png",
+    "128": "qu-128.png"
+  }
+}

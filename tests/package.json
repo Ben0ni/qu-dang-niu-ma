@@ -1,0 +1,12 @@
+{
+  "name": "qu-dang-niu-ma-tests",
+  "version": "1.6.4",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "linkedom": "0.18.12"
+  },
+  "scripts": {
+    "test": "node --test test.mjs success.test.mjs daily.test.mjs && node batch.mjs"
+  }
+}

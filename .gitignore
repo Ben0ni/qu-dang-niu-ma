@@ -1,0 +1,15 @@
+# Local files
+.DS_Store
+._*
+*.log
+.env
+.env.*
+*.key
+*.pem
+
+# Dependencies and generated packages
+node_modules/
+coverage/
+dist/
+*.zip
+*.crx
