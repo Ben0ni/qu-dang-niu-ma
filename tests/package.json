@@ -1,12 +1,12 @@
 {
   "name": "qu-dang-niu-ma-tests",
-  "version": "1.6.4",
+  "version": "1.7.3",
   "private": true,
   "type": "module",
   "dependencies": {
     "linkedom": "0.18.12"
   },
   "scripts": {
-    "test": "node --test test.mjs success.test.mjs daily.test.mjs && node batch.mjs"
+    "test": "node --test test.mjs success.test.mjs daily.test.mjs liepin.test.mjs liepin-chat.test.mjs liepin-window.test.mjs && node batch.mjs && node liepin-batch.mjs"
   }
 }

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "去当牛马",
-  "version": "1.6.4",
-  "description": "在你已打开的职位列表内按城市和关键词找岗位。可先看名单或确认后批量沟通，按需尝试发送站内附件。",
+  "version": "1.7.3",
+  "description": "在自己打开的 BOSS 直聘和猎聘列表按城市与关键词找岗位。猎聘优先投简历，无直接入口时可聊一聊，整批确认后才操作。",
   "content_scripts": [
     {
       "matches": [
@@ -14,6 +14,33 @@
         "rules.js",
         "panel.js",
         "content.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.liepin.com/zhaopin*",
+        "https://www.liepin.com/city-*/zhaopin*",
+        "https://www.liepin.com/zp*",
+        "https://www.liepin.com/city-*/zp*"
+      ],
+      "js": [
+        "rules.js",
+        "panel.js",
+        "liepin-dom.js",
+        "liepin.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.liepin.com/job/*.shtml*",
+        "https://www.liepin.com/a/*.shtml*"
+      ],
+      "js": [
+        "rules.js",
+        "liepin-dom.js",
+        "liepin-detail.js"
       ],
       "run_at": "document_idle"
     }

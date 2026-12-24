@@ -215,7 +215,7 @@ test("Untrusted click, no popup consent and risk prompts cannot start a contact"
   assert.match(b.status(),/验证/);
   blank(b);
 });
-test("Only storage in manifest, no page navigation or dynamic script access",()=>{
+test("Only storage in manifest, no tab creation or navigation in BOSS or shared scripts",()=>{
   assert.deepEqual(manifest.permissions,["storage"]);
   for(const file of ["content.js","panel.js","worker.js","rules.js"]) {
     assert.doesNotMatch(source(file),/\bfetch\s*\(|XMLHttpRequest|window\.open|location\.(?:replace|reload|assign)|tabs\.(?:update|create)|\.cookies\b|sendBeacon/);

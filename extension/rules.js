@@ -27,6 +27,48 @@
         id && JOB.test(id) ? id : "";
     } catch { return ""; }
   }
+  // Liepin distinguishes headhunter and employer listings even when the
+  // numeric portion is the same. Never persist a link or tracking string.
+  const LP=/^lp:([1-8]):([1-9][0-9]{5,15})$/;
+  const lpOrigin="https://www.liepin.com";
+  function lpURL(href) {
+    try {
+      const u=new URL(href,lpOrigin);
+      return u.origin===lpOrigin && !u.username && !u.password ? u : null;
+    } catch {return null;}
+  }
+  // /job/19XXXXXXXX.shtml and the corresponding employer card expose
+  // the same numeric ID in different formats. Never strip a headhunter ID.
+  function lpNumber(kind,value) {
+    const num=String(value || "");
+    return kind==="2" && /^19[1-9]\d{7}$/.test(num)?num.slice(2):num;
+  }
+  function lpId(href) {
+    const u=lpURL(href);
+    const m=u && /^\/(a|job)\/([1-9][0-9]{5,15})\.shtml$/.exec(u.pathname);
+    if(!m) return "";
+    const kind=m[1]==="a"?"1":"2";
+    const id="lp:"+kind+":"+lpNumber(kind,m[2]);
+    return lpHref(id)===u.origin+u.pathname ? id : "";
+  }
+  function lpHref(id) {
+    const m=LP.exec(id);
+    if(!m) return "";
+    if(m[1]==="1") return lpOrigin+"/a/"+m[2]+".shtml";
+    if(m[1]==="2" && m[2].length===8) return lpOrigin+"/job/19"+m[2]+".shtml";
+    return "";
+  }
+  function lpList(href) {
+    if(!/^https:\/\//i.test(href)) return "";
+    const u=lpURL(href);
+    if(!u || !/^\/(?:city-[a-z0-9-]+\/)?(?:zhaopin|zp[a-z0-9]{3,64})\/?$/.test(u.pathname)) return "";
+    // A split-view selection changes the detail, not the query.
+    const fields=["key","keyword","dq","city","dqs","industry","salary","salaryCode",
+      "workYearCode","pubTime","jobKind","compScale","compKind","compStage",
+      "eduLevel","jobType","sortFlag","currentPage","page","district","comp"];
+    return JSON.stringify(["liepin",u.pathname,...fields.map(k=>u.searchParams.getAll(k))]);
+  }
+  const validId=(id,site)=>typeof id==="string" && (site==="liepin"?LP:JOB).test(id);
   function listKey(href) {
     try {
       const u = new URL(href);
@@ -61,6 +103,11 @@
     return out;
   }
 
+  // Older Liepin settings did not have this preference. Only a new, explicit
+  // per-batch confirmation can authorize the additional chat action.
+  function lpConfig(raw={}) {
+    return {...config({...raw,attachment:false}),chatFallback:raw.chatFallback===undefined || raw.chatFallback===true};
+  }
   // Only a job's own stated place counts. A search keyword or company address
   // is not evidence of a work location.
   function cityMatches(city, area) {
@@ -86,7 +133,7 @@
     return !!wage && wage.min < (wage.type==="daily" ? cfg.minDailySalary : cfg.minMonthlySalaryK);
   }
   function evaluateJob(j, cfg) {
-    if (!j || !JOB.test(j.id) || !clean(j.title) || !clean(j.company) || !clean(j.area)) return "字段不全";
+    if (!j || !(validId(j.id,"boss") || validId(j.id,"liepin")) || !clean(j.title) || !clean(j.company) || !clean(j.area)) return "字段不全";
     if (!cityMatches(cfg.city,j.area)) return "城市";
     const has = (v,words) => parseKeywords(words).some(k=>norm(v).includes(norm(k)));
     if (!has(j.title,cfg.keywords) && !has(j.tags,cfg.keywords)) return "关键词";
@@ -103,8 +150,9 @@
   }
   const labels=Object.freeze({
     uncertain:"沟通待核实",greeted:"已打招呼",sent:"附件已发",requested:"已请求发简历",fileUncertain:"已沟通 · 附件待核实",
+    applied:"已投递",applyUncertain:"投递待核实",lpChatStarted:"已发起沟通 · 消息未确认",lpGreeted:"已打招呼",lpChatUncertain:"沟通待核实",
     already:"已沟通过",closed:"职位已关闭",
   });
-  globalThis.BBCRules=Object.freeze({defaults,parseKeywords,clean,norm,jobId,listKey,config,cityMatches,
+  globalThis.BBCRules=Object.freeze({defaults,parseKeywords,clean,norm,jobId,listKey,lpList,lpId,lpNumber,lpHref,validId,config,lpConfig,cityMatches,
     salaryRejection,evaluateJob,same,dateKey,labels,jobPattern:JOB});
 })();

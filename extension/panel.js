@@ -19,7 +19,9 @@
   b{font-weight:500}
   small,.muted{display:block;color:var(--muted);font-size:12px}
   #today{margin-left:auto;min-width:0;overflow-wrap:anywhere;text-align:right;color:#c4c4c7;font-size:11px;letter-spacing:.08em}
-  nav .edition{font:10px ui-monospace,Menlo,monospace;letter-spacing:.08em;color:#929296;margin-left:auto}
+  nav .site{margin-left:auto;color:#bcbcbc;font-size:11px;white-space:nowrap}
+  nav .edition{font:10px ui-monospace,Menlo,monospace;letter-spacing:.03em;color:#929296;margin-left:-14px}
+  @media(max-width:375px){nav{gap:14px}nav .edition{margin-left:-6px}}
   #found{margin-left:2px;font-size:11px}
   nav{margin:0 18px;display:flex;align-items:center;gap:22px;border-bottom:1px solid var(--line)}
   button,input,textarea{font:inherit;color:inherit}
@@ -55,6 +57,8 @@
   .job{padding:9px 0;border-top:1px solid var(--line)}
   .job small{margin-top:2px}
   .job .meta{color:#c6d5c8}
+  .job .chat-kind{color:#bec9dc}
+  .job.check span{min-width:0}
   .job .issue{color:#efd0ac}
   .job.previous{cursor:default;color:var(--muted)}
   .job.previous .meta{color:#afc2bb}
@@ -62,6 +66,10 @@
   .text{font-size:12px;color:#ccc}
   #confirm{line-height:1.75}
   #review{overflow-wrap:anywhere;white-space:pre-line}
+  #review[role=list]{max-height:min(326px,35vh);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;border-bottom:1px solid var(--line)}
+  #review[role=list]:focus-visible{outline:1px solid #858589;outline-offset:2px}
+  #review .job{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;align-items:baseline;line-height:1.55}
+  #review .job>small{white-space:nowrap;font-size:12px}
   #what{font-weight:500;font-size:15px}
   footer{border-top:1px solid var(--line);padding:13px 18px 17px}
   #status{color:#bbb;white-space:pre-line;overflow-wrap:anywhere;font-size:12px;max-height:112px;overflow:auto}
@@ -82,7 +90,9 @@
   `;
   // The document never sees a job token or a button that can be triggered
   // through a page message. All variable labels are inserted as text.
-  globalThis.BBCPanel=function mount(handlers) {
+  globalThis.BBCPanel=function mount(handlers,site="boss") {
+    const lp=site==="liepin";
+    const applyLabel=lp?"核对所选":"沟通所选";
     const host=document.createElement("div");
     host.id="boss-batch-contact-plus";
     host.style.cssText="all:initial!important;position:fixed!important;bottom:16px!important;right:16px!important;z-index:2147483647!important;display:block!important;";
@@ -100,11 +110,11 @@
       <header><div class="threads" aria-hidden="true"></div><h2>去当牛马</h2><small id="today" title="本机今日尝试次数，含待核实的记录。已跳过的岗位不计入。"></small>
         <button type="button" class="icon" title="收起面板，任务继续" aria-label="收起面板" data-action="fold">−</button>
       </header>
-      <nav aria-label="批量沟通">
+      <nav aria-label="职位操作">
         <button type="button" data-tab="prefs">筛选</button>
         <button type="button" data-tab="list">名单 <span id="found">0</span></button>
         <button type="button" data-tab="history">记录</button>
-        <span class="edition">v1.6.4</span>
+        <span class="site">${lp?"猎聘":"BOSS"}</span><span class="edition">v1.7.3</span>
       </nav>
       <main>
         <section id="prefs">
@@ -116,9 +126,8 @@
           <label>职位关键词 · 包含任一词
             <textarea name="keywords" rows="3" maxlength="500" placeholder="用逗号或换行分隔" spellcheck="false"></textarea>
           </label>
-          <label class="check"><input name="attachment" type="checkbox">
-            <span>尝试发送 BOSS 附件简历<small>没有明确的附件入口时，只打招呼。</small></span>
-          </label>
+          ${lp ? '<label class="check"><input type="checkbox" name="chatFallback"><span>无直接投递入口时用「聊一聊」<small>优先投简历，每个岗位只做一件事。关闭后只投简历。</small></span></label><small>确认前不联系招聘方。独立详情会复用一个后台标签页。</small>' :
+          '<label class="check"><input name="attachment" type="checkbox"><span>尝试发送 BOSS 附件简历<small>没有明确的附件入口时，只打招呼。</small></span></label>'}
           <details>
             <summary>排除词与薪资</summary>
             <div class="options">
@@ -138,14 +147,14 @@
           <div id="rows" class="jobs"></div>
         </section>
         <section id="history" hidden>
-          <small>最近 40 次尝试 · 待核实也计入今日额度，不会重试。若 BOSS 已提示发送成功，请选「留在此页」。</small>
+          <small>最近 40 次尝试 · 待核实也计入今日额度，不会重试。${lp?"简历查「我的投递」，沟通查猎聘消息。发起会话不代表已发送简历。":"若 BOSS 已提示发送成功，请选「留在此页」。"}</small>
           <div id="past" class="jobs"></div>
         </section>
         <section id="confirm" hidden>
-          <b id="what">确认发起沟通</b>
+          <b id="what"></b>
           <div id="review"></div>
           <small id="fileNote"></small>
-          <small>将真实联系招聘方，发出后无法撤销。仅在已取得平台许可时使用。</small>
+          <small>${lp?"确认后将按以上范围实际操作。":"将真实联系招聘方，发出后无法撤销。"}仅在已取得平台许可时使用。</small>
         </section>
       </main>
       <footer>
@@ -153,11 +162,11 @@
         <small id="guide" hidden></small>
         <div id="actions">
           <button class="pill" type="button" data-action="scan">先看名单</button>
-          <button class="pill primary" type="button" data-action="auto">自动找并沟通</button>
-          <button class="pill" type="button" data-action="probe" title="只展开勾选的第一个岗位，检查沟通入口，不发消息" hidden>检查首项</button>
-          <button class="pill primary" type="button" data-action="selected" hidden>沟通所选</button>
+          <button class="pill primary" type="button" data-action="auto">${lp?"自动找并投递":"自动找并沟通"}</button>
+          <button class="pill" type="button" data-action="probe" title="检查勾选的第一个岗位，不发送" hidden>检查首项</button>
+          <button class="pill primary" type="button" data-action="selected" hidden>${applyLabel}</button>
           <button class="pill" type="button" data-action="back" hidden>返回</button>
-          <button class="pill primary" type="button" data-action="confirm" hidden>确认沟通</button>
+          <button class="pill primary" type="button" data-action="confirm" hidden>${lp?"确认本批":"确认沟通"}</button>
           <button class="pill" type="button" data-action="stop" hidden>停止任务</button>
         </div>
       </footer>
@@ -203,7 +212,14 @@
       for (const c of all("#rows input")) c.disabled=running||locked||c.dataset.previous==="1";
       const guide=$("#guide");
       let tip="";
-      if(running && (mode==="selected" || mode==="auto")) {
+      if(lp) {
+        const mixed=$("[name=chatFallback]").checked;
+        $("#actions [data-action=auto]").textContent=mixed?"找岗并确认":"自动找并投递";
+        if(running && mode==="scan") tip="正在检查职位入口，尚未联系招聘方。";
+        else if(running) tip="请勿切换猎聘岗位或接管后台详情页。";
+        else if(page==="list" && total) tip=chosen ? "仅处理勾选项。「检查首项」不会联系招聘方。" : "请勾选岗位，或点全选。";
+        else if(page==="confirm") tip="每个岗位只执行一次。入口变化会跳过，不替补。";
+      } else if(running && (mode==="selected" || mode==="auto")) {
         tip="正在自动处理。发送成功后插件会选「留在此页」，无需点「继续沟通」。";
       } else if(!running && page==="list" && total) {
         tip=chosen ? "在插件里点「沟通所选」再点「确认沟通」。无需点网页上的「继续沟通」。" :
@@ -222,7 +238,7 @@
     function read(){
       const raw={};
       for(const f of fields) raw[f.name]=f.type==="checkbox" ? f.checked : f.value;
-      return R.config(raw);
+      return lp?R.lpConfig(raw):R.config(raw);
     }
     function settings(cfg) {
       for(const f of fields) {
@@ -248,7 +264,7 @@
     function history(rows){
       const parent=$("#past");
       parent.replaceChildren();
-      if (!rows.length) parent.append(el("small","暂无沟通记录。"));
+      if (!rows.length) parent.append(el("small",lp?"暂无猎聘操作记录。":"暂无沟通记录。"));
       for(const r of rows) {
         const n=el("div","","job");
         const stamp=new Date(r.at).toLocaleString("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"});
@@ -263,7 +279,7 @@
       $("#all").indeterminate=chosen>0 && chosen<total;
       $("#picked").textContent="已选 "+chosen+" / "+total+(listed>total?" 可选":"");
       for (const cb of all("#rows input")) cb.checked=ids.has(cb.dataset.job);
-      $("#actions [data-action=selected]").textContent=chosen ? "沟通所选 "+chosen : "沟通所选";
+      $("#actions [data-action=selected]").textContent=chosen ? applyLabel+" "+chosen : applyLabel;
       sync();
     }
     function roster(rows,ids,issues,previous){
@@ -272,7 +288,7 @@
       listed=rows.length;
       total=rows.filter(j=>!previous.has(j.id)).length;
       $("#found").textContent=String(listed);
-      if(!listed) parent.append(el("small","还没有待选岗位。点「先看名单」只读取职位，不发消息。"));
+      if(!listed) parent.append(el("small",lp?"暂无可选岗位。可查看下方筛选结果，或换一页重新查找。":"还没有待选岗位。点「先看名单」只读取职位，不发消息。"));
       for(const j of rows) {
         const item=el("label","","job check");
         const cb=document.createElement("input");
@@ -280,20 +296,42 @@
         cb.dataset.job=j.id;
         const t=el("span","");
         t.append(el("b",j.title),el("small",[j.company,j.area,j.salary].filter(Boolean).join(" · ")));
+        if(lp) t.append(el("small",j.action==="chat"?"聊一聊":"投简历",j.action==="chat"?"chat-kind":"meta"));
         if(previous.has(j.id)) {
           cb.dataset.previous="1";
           item.classList.add("previous");
-          t.append(el("small","此前已沟通 · 已跳过，本次未发送","meta"));
+          t.append(el("small",lp?(issues?.get(j.id)||"入口已变化，未投递"):"此前已沟通 · 已跳过，本次未发送","meta"));
         } else if(issues?.has(j.id)) t.append(el("small",issues.get(j.id),"issue"));
         item.append(cb,t);
         parent.append(item);
       }
       selection(ids);
     }
-    function confirm(summary,detail,attach) {
+    function confirm(summary,detail,attach,chatCount=0) {
       $("#what").textContent=summary;
-      $("#review").textContent=detail;
-      $("#fileNote").textContent=attach ? "仅尝试使用 BOSS 当前附件，确认简历版本无误后再继续。" : "本批只打招呼，不发送附件。";
+      const review=$("#review");
+      review.replaceChildren();
+      if(lp && Array.isArray(detail)) {
+        review.setAttribute("role","list");
+        review.setAttribute("aria-label","本批岗位及操作");
+        review.setAttribute("tabindex","0");
+        for(const j of detail) {
+          const row=el("div","","job"),info=el("div","");
+          row.setAttribute("role","listitem");
+          const chat=j.action==="chat";
+          info.append(el("b",j.title),el("small",[j.company,j.area,j.salary].filter(Boolean).join(" · ")));
+          row.append(el("small",chat?"聊一聊":"投简历",chat?"chat-kind":"meta"),info);
+          review.append(row);
+        }
+      } else {
+        for(const attr of ["role","aria-label","tabindex"]) review.removeAttribute(attr);
+        review.textContent=detail;
+      }
+      review.scrollTop=0;
+      if(lp) $("#actions [data-action=confirm]").textContent=chatCount?"确认本批":"确认投递";
+      $("#fileNote").textContent=lp ? (chatCount?
+        "「聊一聊」会发起沟通，可能触发猎聘默认招呼。确认对应岗位后会收起聊天窗，不发附件。":
+        "本批只投猎聘站内简历，请先核对版本。") : attach ? "仅尝试使用 BOSS 当前附件，确认简历版本无误后再继续。" : "本批只打招呼，不发送附件。";
       tab("confirm");
     }
     root.addEventListener("click",event=>{

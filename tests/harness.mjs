@@ -13,7 +13,7 @@ const start=Date.now(),factor=8;
 class FastDate extends Date {
   static now(){return start+(Date.now()-start)*factor;}
 }
-const shared={Date: FastDate,URL,crypto:{randomUUID},structuredClone,console};
+export const shared={Date: FastDate,URL,crypto:{randomUUID},structuredClone,console};
 const url="https://www.zhipin.com/web/geek/job?query=demo&city=101020100";
 function store(){
   const state={};
@@ -22,10 +22,10 @@ function store(){
     return structuredClone(Object.fromEntries(keys.filter(k=>k in state).map(k=>[k,state[k]])));
   },async set(vals){Object.assign(state,structuredClone(vals));},async remove(k){delete state[k]}};
 }
-export function extension(){
+export function extension(tabs){
   const local=store(),session=store();
   let handle;
-  const chrome={runtime:{id:"test",onMessage:{addListener:f=>handle=f}},storage:{local,session},
+  const chrome={tabs,runtime:{id:"test",onMessage:{addListener:f=>handle=f}},storage:{local,session},
     action:{onClicked:{addListener:()=>{}}}};
   const ctx=vm.createContext({...shared,chrome,importScripts:name=>vm.runInContext(source(name),ctx)});
   vm.runInContext(source(manifest.background.service_worker),ctx,{filename:"worker.js"});
@@ -58,11 +58,11 @@ export async function mount(html,opts={},ext=extension()){
   proto.getBoundingClientRect=function(){return {width:140,height:60};};
   proto.scrollIntoView=function(){};
   const css=el=>({display:el.style.display || "block",visibility:el.style.visibility || "visible",
-    pointerEvents:el.style.pointerEvents || "auto",overflowY:el===list?"auto":"visible"});
+    opacity:el.style.opacity || "1",pointerEvents:el.style.pointerEvents || "auto",overflowY:el===list?"auto":"visible"});
   for(const box of [list,document.documentElement]) for(const [k,v] of Object.entries({scrollTop:0,scrollHeight:950,clientHeight:800})){
     Object.defineProperty(box,k,{value:v,writable:true,configurable:true});
   }
-  const location={href:url};
+  const location={href:opts.url || url};
   let root;
   const create=document.createElement.bind(document);
   document.createElement=(...args)=>{
@@ -127,7 +127,7 @@ export async function mount(html,opts={},ext=extension()){
   const runtime={id:"test",onMessage:{addListener:()=>{}},
     sendMessage:async msg=>{
       log.ops.push(msg.op);
-      const reply=await ext.send(msg,{url:location.href,id:"test",frameId:0,tab:{id:tabId},documentId:"doc"+tabId});
+      const reply=await ext.send(msg,{url:location.href,id:"test",frameId:0,tab:{id:tabId,windowId:4},documentId:"doc"+tabId});
       if(opts.rpc)await opts.rpc({msg,reply,document,detail,location,log,event});
       return reply;
     }};
@@ -136,7 +136,8 @@ export async function mount(html,opts={},ext=extension()){
   const ctx=vm.createContext({...shared,chrome:{runtime},document,window:win,location,Event:window.Event,
     setTimeout:(f,t)=>setTimeout(f,Math.max(1,t/factor)),clearTimeout,getComputedStyle:css,
     setInterval:fn=>{checkURL=fn; return 1;},clearInterval:()=>{}});
-  for (const file of manifest.content_scripts[0].js) vm.runInContext(source(file),ctx,{filename:file});
+  if(opts.setup) opts.setup({ctx,list,detail,location,log,document,event});
+  for (const file of manifest.content_scripts[opts.siteIndex || 0].js) vm.runInContext(source(file),ctx,{filename:file});
   assert.ok(root);
   const $=s=>root.querySelector(s),all=s=>[...root.querySelectorAll(s)];
   const button=k=>$('#actions [data-action="'+k+'"]');
@@ -158,7 +159,7 @@ export async function mount(html,opts={},ext=extension()){
     if(n)field("count",n);
     const old=log.ops.length;
     click("scan");
-    await wait(()=>log.ops.length>old && !$("#list").hidden && button("stop").hidden,6000,diag);
+    await wait(()=>log.ops.length>old && !$("#list").hidden && button("stop").hidden,opts.scanTimeout || 6000,diag);
   };
   const choose=async n=>{await scan(n);check($("#all"));};
   const probe=async()=>{
