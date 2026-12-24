@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {setTimeout as delay} from "node:timers/promises";
-import {mount,extension,role,manifest,source,card,wait} from "./harness.mjs";
+import {mount,extension,role,manifest,source,card,wait,suspendTimers} from "./harness.mjs";
 const batch=(n)=>Array.from({length:n},(_,i)=>card(i+1)).join("");
 const records=b=>b.ext.local.state.records||[];
 const checkSafe=b=>{
@@ -220,4 +220,61 @@ test("Only storage in manifest, no tab creation or navigation in BOSS or shared 
   for(const file of ["content.js","panel.js","worker.js","rules.js"]) {
     assert.doesNotMatch(source(file),/\bfetch\s*\(|XMLHttpRequest|window\.open|location\.(?:replace|reload|assign)|tabs\.(?:update|create)|\.cookies\b|sendBeacon/);
   }
+});
+
+test("Background BOSS: accept a slow receipt, keep attempts unique and retain the summary after a scan",async()=>{
+  const b=await mount(batch(2),{setup({document,ctx}){
+    Object.defineProperty(document,"visibilityState",{value:"visible",writable:true});
+    const timer=ctx.setTimeout;
+    ctx.setTimeout=(fn,ms)=>timer(fn,document.visibilityState==="hidden"?Math.max(1000,ms):ms);
+  },popup({btn,n}){setTimeout(()=>btn.textContent="继续沟通",n===1?1120:0);}});
+  await b.choose(2);
+  await b.review();b.click("confirm");
+  await wait(()=>b.log.sent.length===1);
+  b.document.visibilityState="hidden";b.event(b.document,"visibilitychange");
+  await b.finish(6500);
+  assert.deepEqual(b.log.sent,[1,2],b.status());
+  assert.deepEqual(records(b).map(r=>r.status),["greeted","greeted"]);
+  const diag=b.ext.local.state.lastRun;
+  assert.equal(diag.reason,"done");
+  assert.equal(diag.background,true);
+  assert.equal(b.ext.local.state.lpLastRun,undefined);
+  b.document.visibilityState="visible";b.event(b.document,"visibilitychange");
+  b.event(b.$('[data-tab="prefs"]'),"click");
+  await b.scan(1);
+  assert.deepEqual(b.ext.local.state.lastRun,diag);
+  checkSafe(b);
+});
+
+test("Worker handoff: minimizing during a BOSS batch advances the next item with no page timers",async()=>{
+  const b=await mount(batch(2),{dialog:true});
+  await b.choose(2);await b.review();
+  const visibility=suspendTimers(b);
+  b.click("confirm");
+  await wait(()=>visibility.calls()>0);
+  visibility.hide();
+  const pageCalls=visibility.calls();
+  await b.finish(3900);
+  assert.deepEqual(b.log.sent,[1,2],b.status());
+  assert.equal(b.log.stays,2);
+  assert.deepEqual(records(b).map(row=>row.status),["greeted","greeted"]);
+  assert.equal(visibility.calls(),pageCalls);
+  assert.ok(b.log.ops.includes("waitStep"));
+  assert.equal(b.ext.local.state.lastRun.workerTimed,true);
+  checkSafe(b);
+});
+
+test("Worker handoff: a BOSS preview can finish hidden but never opens a submission batch",async()=>{
+  const b=await mount(batch(2));
+  await b.choose(2);
+  const visibility=suspendTimers(b);
+  const preview=b.probe();
+  visibility.hide();
+  await preview;
+  assert.equal(visibility.calls(),0);
+  assert.ok(b.log.ops.includes("waitStep"));
+  assert.ok(!b.log.ops.includes("begin"));
+  assert.ok(!b.log.ops.includes("claim"));
+  assert.equal(b.ext.local.state.lastRun,undefined);
+  blank(b);
 });

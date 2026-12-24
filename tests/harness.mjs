@@ -27,7 +27,10 @@ export function extension(tabs){
   let handle;
   const chrome={tabs,runtime:{id:"test",onMessage:{addListener:f=>handle=f}},storage:{local,session},
     action:{onClicked:{addListener:()=>{}}}};
-  const ctx=vm.createContext({...shared,chrome,importScripts:name=>vm.runInContext(source(name),ctx)});
+  // Use a separate clock source for the extension service worker. A test
+  // can block page timers completely without blocking extension messages.
+  const ctx=vm.createContext({...shared,chrome,setTimeout:(fn,ms)=>setTimeout(fn,Math.max(1,ms/factor)),
+    importScripts:name=>vm.runInContext(source(name),ctx)});
   vm.runInContext(source(manifest.background.service_worker),ctx,{filename:"worker.js"});
   return {local,session,R:ctx.BBCRules,send(msg,sender){
     return new Promise((res,rej)=>{
@@ -171,4 +174,25 @@ export async function mount(html,opts={},ext=extension()){
   const go=async(k="selected",ms=4000)=>{await review(k);click("confirm");await finish(ms);};
   await wait(()=>!button("scan").disabled,1800,diag);
   return {document,window,win,location,root,ctx,ext,log,fill,list,detail,event,button,check,click,field,finish,scan,choose,probe,go,review,status,diag,$,all,checkURL};
+}
+
+// The next page timer is deliberately stranded when the user changes
+// tabs. Even timers queued *before* hiding will never resolve on their own.
+export function suspendTimers(b) {
+  const {ctx,document}=b;
+  Object.defineProperty(document,"visibilityState",{value:"visible",writable:true,configurable:true});
+  const schedule=ctx.setTimeout;
+  let stalled=0,calls=0;
+  ctx.setTimeout=(fn,ms)=>{
+    calls++;
+    return schedule(()=>{
+      if(document.visibilityState==="hidden"){stalled++;return;}
+      fn();
+    },ms);
+  };
+  function show(state) {
+    document.visibilityState=state;
+    b.event(document,"visibilitychange");
+  }
+  return {hide:()=>show("hidden"),show:()=>show("visible"),calls:()=>calls,stalled:()=>stalled};
 }

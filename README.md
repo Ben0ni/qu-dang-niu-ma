@@ -2,13 +2,17 @@
 
 浏览器扩展，支持 BOSS 直聘与猎聘。在自己打开的职位列表上按城市和关键词筛选，预览并勾选，确认后才开始处理。不需要本机服务或模型密钥。
 
-[下载 v1.7.3 安装包](https://github.com/Ben0ni/qu-dang-niu-ma/releases/download/v1.7.3/qu-dang-niu-ma-v1.7.3.zip) · [版本说明](https://github.com/Ben0ni/qu-dang-niu-ma/releases/tag/v1.7.3) · [使用说明](extension/README.md) · [仅支持 BOSS 的 v1.6.4](https://github.com/Ben0ni/qu-dang-niu-ma/releases/tag/v1.6.4)
+[下载 v1.7.5 安装包](https://github.com/Ben0ni/qu-dang-niu-ma/releases/download/v1.7.5/qu-dang-niu-ma-v1.7.5.zip) · [版本说明](https://github.com/Ben0ni/qu-dang-niu-ma/releases/tag/v1.7.5) · [使用说明](extension/README.md) · [仅支持 BOSS 的 v1.6.4](https://github.com/Ben0ni/qu-dang-niu-ma/releases/tag/v1.6.4)
 
 ## 安装与更新
 
 1. 解压安装包。在 Chrome 打开 `chrome://extensions`，启用开发者模式，选择「加载已解压的扩展程序」，选中解压后包含 `manifest.json` 的目录。也可以直接选择仓库里的 [extension](extension) 目录。
 2. 更新已有安装时，在原目录中替换文件，点击扩展的重新加载按钮。若浏览器提示新增猎聘网站访问权限，按需允许。只启用一份插件。
-3. 自己登录需要使用的平台，打开职位搜索结果。已打开的结果页手动刷新一次。检查面板上显示的平台名和 v1.7.3。
+3. 自己登录需要使用的平台，打开职位搜索结果。已打开的结果页手动刷新一次。检查面板上的平台名与版本号。当前源码为 v1.7.5。
+
+## 切换标签页或最小化
+
+从 v1.7.5 起，列表页隐藏时，扩展后台负责计时并通知原页面继续检查职位与回执。切换标签页或最小化 Chrome 后可以继续处理已确认的名单。「记录」顶部显示「已用后台计时」时，表示收到过后台通知。浏览器冻结或回收页面仍可能中断任务。请保留职位列表页，遇到待核实的记录先在平台查看结果，扩展不会自动重发。
 
 ## 猎聘如何处理一批岗位
 

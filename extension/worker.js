@@ -1,5 +1,6 @@
 "use strict";
 importScripts("rules.js");
+importScripts("activity.js");
 importScripts("liepin-bridge.js");
 
 // BOSS keeps its original keys and job IDs. Both platforms share one short
@@ -27,8 +28,25 @@ function card(raw,site) {
   guard(out.title && out.company && out.area,"缺少职位、公司或工作地。");
   return out;
 }
-function snapshot(settings, records) {
-  return {settings, today:used(records), seen:records.map(r=>r.id),
+// Keep just the most recent confirmed batch per platform. The worker
+// supplies timestamps and stores only flags, a duration and an enum.
+async function diagnostic(key,previous,activity,op) {
+  if(!activity) return previous;
+  const now=Date.now(),start=op==="begin";
+  const code=activity.reason;
+  const reason=typeof code==="string" && Object.hasOwn(BBCActivity.labels,code) ? code : "stopped";
+  const maxDelay=Number.isFinite(activity.maxDelay)?Math.min(86400000,Math.max(0,Math.round(activity.maxDelay))):0;
+  const value={
+    startedAt:start?now:previous?.startedAt ?? now, at:now,
+    background:activity.background===true || (!start && previous?.background===true),
+    workerTimed:activity.workerTimed===true || (!start && previous?.workerTimed===true),
+    maxDelay,reason:start?"open":reason
+  };
+  try {await local.set({[key]:value});} catch { /* Diagnostics must not prevent ending a batch. */ }
+  return value;
+}
+function snapshot(settings, records, lastRun) {
+  return {settings, lastRun, today:used(records), seen:records.map(r=>r.id),
     history:records.slice(-40).reverse().map(({title,company,area,status,at})=>({title,company,area,status,at}))};
 }
 function grant(job) {
@@ -41,20 +59,46 @@ function initialLP(boss) {
   return R.lpConfig(cfg);
 }
 
-async function exchange(msg,sender) {
+function requester(sender) {
   const lp=!!R.lpList(sender.url);
   guard(sender.id===chrome.runtime.id && Number.isInteger(sender.tab?.id) &&
     sender.frameId===0 && (lp || R.listKey(sender.url)),"只支持猎聘或 BOSS 职位列表顶层页面。");
-  const site=lp?"liepin":"boss", owner=String(sender.tab.id)+":"+String(sender.documentId || "");
+  return {lp,site:lp?"liepin":"boss",owner:String(sender.tab.id)+":"+String(sender.documentId || "")};
+}
+function checkOwner(batch,owner,site,token) {
+  guard(batch && batch.owner===owner && batch.site===site && batch.token===token,"批次已结束，未继续操作。");
+}
+
+// One bounded wake-up for the requesting document. Never enqueue a click,
+// renew the lease or hold the storage queue while waiting. A stopped or
+// superseded run cannot use a late response to advance a new batch.
+async function waitStep(msg,sender) {
+  const {lp,owner,site}=requester(sender);
+  guard(Number.isInteger(msg.ms) && msg.ms>=0 && msg.ms<=1000,"后台等待时间无效。");
+  // BOSS preview runs are local and do not hold a submission lease.
+  const preview=!lp && !msg.token && ["scan","probe"].includes(msg.mode);
+  guard(preview || (typeof msg.token==="string" && msg.token),"缺少当前批次。");
+  await new Promise(resolve=>setTimeout(resolve,msg.ms));
+  if(!preview) {
+    const {batch}=await session.get("batch");
+    checkOwner(batch,owner,site,msg.token);
+    guard(batch.expires>Date.now(),"页面已暂停过久，本批已停止。");
+  }
+  return {ready:true};
+}
+
+async function exchange(msg,sender) {
+  const {lp,owner,site}=requester(sender);
   const pref=lp?"lpSettings":"settings", log=lp?"lpRecords":"records";
-  const data=await local.get(lp?[pref,log,"settings"]:[pref,log]);
+  const runKey=lp?"lpLastRun":"lastRun";
+  const data=await local.get(lp?[pref,log,"settings",runKey]:[pref,log,runKey]);
   const settings=lp?(data[pref]?R.lpConfig(data[pref]):initialLP(data.settings)):(data[pref]??R.defaults), records=data[log] || [];
   const config=raw=>lp ? R.lpConfig(raw) : R.config(raw);
-  if (msg.op==="read") return snapshot(settings,records);
+  if (msg.op==="read") return snapshot(settings,records,data[runKey]);
   if (msg.op==="save") {
     const next=config(msg.settings);
     await local.set({[pref]:next});
-    return snapshot(next,records);
+    return snapshot(next,records,data[runKey]);
   }
   let {batch}=await session.get("batch");
   if (msg.op==="begin") {
@@ -77,14 +121,22 @@ async function exchange(msg,sender) {
     batch={owner,site,preview,allowChat,token:crypto.randomUUID(),cfg,selected,day:R.dateKey(),expires:expire(),
       remaining:Math.min(room,selected?.length ?? cfg.count),pending:null};
     await session.set({batch});
+    if(!preview) await diagnostic(runKey,null,msg.activity,"begin");
     return {token:batch.token,limit:batch.remaining,seen:records.map(r=>r.id)};
   }
 
-  guard(batch && batch.owner===owner && batch.site===site && batch.token===msg.token,"批次已结束，未继续操作。");
+  checkOwner(batch,owner,site,msg.token);
   if (msg.op==="end") {
     if(lp && !msg.keepDetail && !batch.pending) await LPBridge.close(batch);
     await session.remove("batch");
-    return snapshot(settings,records);
+    const last=batch.preview?data[runKey]:await diagnostic(runKey,data[runKey],msg.activity,"end");
+    return snapshot(settings,records,last);
+  }
+  // A visibility or lifecycle event must not keep the lease alive.
+  if(msg.op==="activity"){
+    guard(!batch.preview && batch.expires>Date.now(),"批次已结束。");
+    await diagnostic(runKey,data[runKey],msg.activity,"activity");
+    return {};
   }
   guard(batch.expires>Date.now(),"页面已暂停过久，本批已停止。");
   batch.expires=expire();
@@ -184,8 +236,9 @@ async function exchange(msg,sender) {
 let queue=Promise.resolve();
 chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
   if (msg?.scope!=="boss-batch-contact") return false;
-  const task=queue.then(()=>exchange(msg,sender));
-  queue=task.then(()=>{},()=>{});
+  const wake=msg.op==="waitStep";
+  const task=wake ? waitStep(msg,sender) : queue.then(()=>exchange(msg,sender));
+  if(!wake) queue=task.then(()=>{},()=>{});
   task.then(data=>reply({ok:true,data}),err=>reply({ok:false,error:err.message || "无法保存记录，已停止。"}));
   return true;
 });

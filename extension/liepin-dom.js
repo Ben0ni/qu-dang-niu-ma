@@ -258,7 +258,7 @@
           bound.outcome!=="ready" || !safeButton(bound.button) || !APPLY.test(compact(bound.button)))) throw Error("猎聘入口已变化。");
     // clear(true) rules out any pre-existing visible IM panel. The receipt
     // watcher owns at most the one new pair observed after this exact click.
-    const watch={dismissed:false,receipt:false,chat,startedAt:Date.now(),oldNotices:new Set(all(document,NOTICE))};
+    const watch={dismissed:false,receipt:false,chat,background:document.visibilityState==="hidden",startedAt:Date.now(),oldNotices:new Set(all(document,NOTICE))};
     bound.button.click();
     return watch;
   }
@@ -371,7 +371,7 @@
     }
     watch.changedAt ||= now;
     if(now-watch.changedAt<650) return fail("waiting");
-    if(extra && (!live || elapsed>=4000)) return needClose(watch,im,true);
+    if(extra && (!live || elapsed>=(watch.background?6000:4000))) return needClose(watch,im,true);
     if(!live && !extra){
       if(watch.closedAt){
         watch.goneAt ||= now;
@@ -380,11 +380,14 @@
         // On a cold start the button can change before the IM bundle
         // mounts its portals. Do not move to another job in that gap.
         const lazy=document.querySelector(".im-ui-chat-modal-container,.im-ui-basic-entry");
-        if(elapsed<(lazy?4000:1350)) return fail("waiting");
+        if(elapsed<(watch.background ? (lazy?6000:2400) : (lazy?4000:1350))) return fail("waiting");
       }
       return chatStatus(watch);
     }
-    if(watch.goneAt || (watch.closedAt ? now-watch.closedAt>2600 : elapsed>=5500))
+    // Background polling can take a second per observation, including
+    // separate observations for the job, header, close button and removal.
+    const openLimit=watch.background?12000:5500,closeLimit=watch.background?6000:2600;
+    if(watch.goneAt || (watch.closedAt ? now-watch.closedAt>closeLimit : elapsed>=openLimit))
       return needClose(watch,im,extra);
     // A transition can remove the conversation before the paired drawer.
     // Never dismiss a list that appeared on its own or replaced the original.

@@ -114,7 +114,7 @@
         <button type="button" data-tab="prefs">筛选</button>
         <button type="button" data-tab="list">名单 <span id="found">0</span></button>
         <button type="button" data-tab="history">记录</button>
-        <span class="site">${lp?"猎聘":"BOSS"}</span><span class="edition">v1.7.3</span>
+        <span class="site">${lp?"猎聘":"BOSS"}</span><span class="edition">v1.7.5</span>
       </nav>
       <main>
         <section id="prefs">
@@ -148,6 +148,7 @@
         </section>
         <section id="history" hidden>
           <small>最近 40 次尝试 · 待核实也计入今日额度，不会重试。${lp?"简历查「我的投递」，沟通查猎聘消息。发起会话不代表已发送简历。":"若 BOSS 已提示发送成功，请选「留在此页」。"}</small>
+          <small id="lastRun" hidden></small>
           <div id="past" class="jobs"></div>
         </section>
         <section id="confirm" hidden>
@@ -261,7 +262,15 @@
       $("#today").textContent="今日尝试 "+used+" / "+day;
       sync();
     }
-    function history(rows){
+    function history(rows,lastRun){
+      const line=$("#lastRun");
+      line.hidden=!lastRun;
+      if(lastRun){
+        const time=new Date(lastRun.at).toLocaleTimeString("zh-CN",{hour12:false});
+        const delay=lastRun.maxDelay>=500?" · 最大计时延迟 "+(lastRun.maxDelay/1000).toFixed(1)+" 秒":"";
+        line.textContent="最近一批 "+time+" · "+globalThis.BBCActivity.labels[lastRun.reason]+
+          (lastRun.workerTimed?" · 已用后台计时":lastRun.background?" · 曾在后台":" · 前台")+delay;
+      }
       const parent=$("#past");
       parent.replaceChildren();
       if (!rows.length) parent.append(el("small",lp?"暂无猎聘操作记录。":"暂无沟通记录。"));

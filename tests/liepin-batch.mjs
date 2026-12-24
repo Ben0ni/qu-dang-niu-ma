@@ -1,5 +1,5 @@
 import {board,split,id} from "./liepin-fixtures.mjs";
-import {manifest} from "./harness.mjs";
+import {manifest,suspendTimers} from "./harness.mjs";
 import assert from "node:assert/strict";
 const seq=Array.from({length:100},(_,i)=>i+1);
 const jobs=Object.fromEntries(seq.map(n=>[n,{popup:true}]));
@@ -43,8 +43,14 @@ console.log(manifest.version,"猎聘离线模拟",b.status(),{dismissed:b.log.st
   assert.deepEqual(board2.log.sent,[]);
   mixed[11]={popup:true};
   mixed[14]={only:"聊一聊",chat:true};
+  // Hide immediately after the trusted confirmation. Progress must come
+  // from the extension, even if the list page never fires another timer.
+  const visibility=suspendTimers(board2);
   board2.click("confirm");
+  visibility.hide();
   await board2.finish(145000);
+  assert.equal(visibility.calls(),0);
+  assert.equal(board2.ext.local.state.lpLastRun.workerTimed,true);
   const chosen=seq.filter(n=>![3,10,11,14].includes(n));
   assert.deepEqual(board2.log.chatted,chosen.filter(n=>n%2),board2.status());
   assert.deepEqual(board2.log.sent,chosen.filter(n=>!(n%2)),board2.status());
@@ -54,5 +60,5 @@ console.log(manifest.version,"猎聘离线模拟",b.status(),{dismissed:b.log.st
   assert.equal(board2.$("#today").textContent,"今日尝试 96 / 100");
   assert.deepEqual(board2.all("#rows input").map(c=>c.dataset.job),[id(3),id(10)]);
   assert.equal(board2.ext.session.state.batch,undefined);
-  console.log(manifest.version,"猎聘混合离线模拟",board2.status(),{unexpectedClicks:board2.log.decoy});
+  console.log(manifest.version,"猎聘后台混合离线模拟",board2.status(),{unexpectedClicks:board2.log.decoy});
 }

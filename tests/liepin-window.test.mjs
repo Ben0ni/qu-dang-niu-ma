@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {setTimeout as pause} from "node:timers/promises";
 import {board,split,classic,browser,company,title,number,id} from "./liepin-fixtures.mjs";
-import {wait} from "./harness.mjs";
+import {wait,suspendTimers} from "./harness.mjs";
 
 function windows(doc,n,log,opt={}) {
   const root=doc.createElement("div");
@@ -355,4 +355,187 @@ test("When the drawer stays after one click, report that specific hold and never
   assert.deepEqual(statuses(b),["lpChatStarted"]);
   assert.match(b.status(),/聊天窗已收起，「我的沟通」列表仍在/);
   noDecoys(b.log);
+});
+
+function backgroundPage({document,ctx,event}) {
+  Object.defineProperty(document,"visibilityState",{value:"visible",writable:true});
+  const timer=ctx.setTimeout;
+  ctx.setTimeout=(fn,ms)=>timer(fn,document.visibilityState==="hidden"?Math.max(1000,ms):ms);
+  return state=>{
+    document.visibilityState=state;
+    event(document,"visibilitychange");
+  };
+}
+
+test("Liepin in a hidden tab: slow IM mount and throttled timers still finish both approved jobs",async()=>{
+  let visibility;
+  const b=await board(cards(),{setup(input){visibility=backgroundPage(input);},jobs:{
+    1:chat({sameButton:true,openDelay:445,delay:36,nestedIcon:true,privateGuard:true}),
+    2:{popup:true}
+  }});
+  await b.choose(2);await b.review();
+  b.click("confirm");
+  await wait(()=>b.log.chatted?.length===1);
+  visibility("hidden");
+  await b.finish(8000);
+  visibility("visible");
+  const diag=b.ext.local.state.lpLastRun;
+  assert.equal(diag.background,true);
+  assert.equal(diag.reason,"done");
+  assert.equal(diag.workerTimed,true);
+  assert.match(b.$("#lastRun").textContent,/已完成.*后台计时/);
+  assert.deepEqual(Object.keys(diag).sort(),["at","background","maxDelay","reason","startedAt","workerTimed"]);
+  assert.deepEqual(b.log.chatted,[1],b.status());
+  assert.deepEqual(b.log.closes,["list1"],b.status());
+  assert.deepEqual(b.log.sent,[2],b.status());
+  assert.deepEqual(statuses(b),["lpChatStarted","applied"]);
+  noDecoys(b.log);
+});
+
+test("Minimized Chrome: a delayed drawer removal can outlast 2.6 s, with only one close and no repeat",async()=>{
+  let visibility;
+  const b=await board(cards(),{setup(input){visibility=backgroundPage(input);},jobs:{
+    1:chat({delay:465,nestedIcon:true,privateGuard:true}),2:{}
+  }});
+  await b.choose(2);await b.review();
+  b.click("confirm");
+  await wait(()=>b.log.closes?.length===1);
+  visibility("hidden");
+  await b.finish(7000);
+  assert.deepEqual(b.log.chatted,[1]);
+  assert.deepEqual(b.log.closes,["list1"],b.status());
+  assert.deepEqual(b.log.sent,[2],b.status());
+  assert.deepEqual(statuses(b),["lpChatStarted","applied"]);
+  assert.equal(b.ext.local.state.lpLastRun.reason,"done");
+  noDecoys(b.log);
+});
+
+test("Hidden tab with a stuck chat still stops, preserves the roster and never retries",async()=>{
+  let visibility;
+  const b=await board(cards(),{setup(input){visibility=backgroundPage(input);},jobs:{
+    1:chat({sticky:true,nestedIcon:true,privateGuard:true}),2:{}
+  }});
+  await b.choose(2);await b.review();
+  b.click("confirm");
+  await wait(()=>b.log.chatted?.length===1);
+  visibility("hidden");
+  await b.finish(7000);
+  assert.deepEqual(b.log.chatted,[1]);
+  assert.deepEqual(b.log.closes,["list1"]);
+  assert.deepEqual(b.log.sent,[]);
+  assert.deepEqual(statuses(b),["lpChatStarted"]);
+  assert.equal(b.ext.local.state.lpLastRun.reason,"dialog",b.status());
+  assert.equal(b.$("#picked").textContent,"已选 1 / 1");
+  noDecoys(b.log);
+});
+
+test("A real freeze after click stops the batch, keeps the pending record, and resume does not send or close",async()=>{
+  let visibility;
+  const b=await board(cards(),{setup(input){visibility=backgroundPage(input);},jobs:{
+    1:chat({nestedIcon:true,privateGuard:true}),2:{}
+  }});
+  await b.choose(2);await b.review();
+  b.click("confirm");
+  await wait(()=>b.log.chatted?.length===1);
+  visibility("hidden");
+  b.event(b.document,"freeze");
+  b.event(b.document,"resume");
+  visibility("visible");
+  await b.finish();
+  assert.equal(b.ext.local.state.lpLastRun.reason,"frozen");
+  assert.match(b.status(),/冻结/);
+  assert.equal(b.log.closes,undefined);
+  assert.deepEqual(b.log.chatted,[1]);
+  assert.deepEqual(b.log.sent,[]);
+  assert.deepEqual(statuses(b),["lpChatUncertain"]);
+  assert.equal(b.ext.session.state.batch,undefined);
+  noDecoys(b.log);
+});
+
+test("Returning to the tab and taking over chat prevents a later background close or next application",async()=>{
+  let visibility;
+  const b=await board(cards(),{setup(input){visibility=backgroundPage(input);},jobs:{
+    1:chat({nestedIcon:true,privateGuard:true}),2:{}
+  }});
+  await b.choose(2);await b.review();
+  b.click("confirm");
+  await wait(()=>b.log.chatted?.length===1);
+  visibility("hidden");visibility("visible");
+  b.event(b.document.querySelector(".im-ui-chat-input"),"pointerdown");
+  await b.finish();
+  const diag=b.ext.local.state.lpLastRun;
+  assert.equal(diag.background,true);
+  assert.equal(diag.reason,"manual");
+  assert.equal(b.log.closes,undefined);
+  assert.deepEqual(b.log.chatted,[1]);
+  assert.deepEqual(b.log.sent,[]);
+  noDecoys(b.log);
+});
+
+test("Worker handoff: a hidden Liepin list finishes two jobs with the page clock completely stalled",async()=>{
+  const b=await board(cards(),{jobs:{1:chat({nestedIcon:true,privateGuard:true,delay:50}),2:{popup:true}}});
+  await b.choose(2);await b.review();
+  const visibility=suspendTimers(b);
+  b.click("confirm");
+  await wait(()=>b.log.chatted?.length===1 && visibility.calls()>=1);
+  visibility.hide();
+  const pageCalls=visibility.calls();
+  await b.finish(3900);
+  assert.deepEqual(statuses(b),["lpChatStarted","applied"],b.status());
+  assert.deepEqual(b.log.chatted,[1]);
+  assert.deepEqual(b.log.closes,["list1"]);
+  assert.deepEqual(b.log.sent,[2]);
+  assert.equal(visibility.calls(),pageCalls);
+  assert.ok(b.log.ops.includes("waitStep"));
+  assert.equal(b.ext.local.state.lpLastRun.workerTimed,true);
+  assert.match(b.$("#lastRun").textContent,/后台计时/);
+  assert.equal(b.ext.session.state.batch,undefined);
+  noDecoys(b.log);
+});
+
+test("Worker handoff: repeated switches, delayed reply and handover to the user cannot click again",async()=>{
+  let wake,delayed=false;
+  const hold=new Promise(resolve=>{wake=resolve;});
+  const b=await board(cards(),{jobs:{1:chat({privateGuard:true}),2:{popup:true}},
+    async rpc({msg}){
+      if(msg.op==="waitStep" && !delayed){delayed=true;await hold;}
+    }
+  });
+  await b.choose(2);await b.review();
+  const visibility=suspendTimers(b);
+  b.click("confirm");
+  await wait(()=>b.log.chatted?.length===1);
+  visibility.hide();
+  for(let i=0;i<6;i++){visibility.show();visibility.hide();}
+  await wait(()=>delayed);
+  assert.equal(b.log.ops.filter(op=>op==="waitStep").length,1);
+  await pause(110);
+  visibility.show();
+  b.click("stop");
+  wake();
+  await b.finish();
+  assert.match(b.status(),/已手动停止/);
+  assert.ok(b.ext.local.state.lpLastRun.maxDelay>=650);
+  assert.match(b.$("#lastRun").textContent,/计时延迟/);
+  assert.deepEqual(statuses(b),["lpChatUncertain"]);
+  assert.deepEqual(b.log.chatted,[1]);
+  assert.deepEqual(b.log.sent,[]);
+  assert.equal(b.log.closes,undefined);
+  noDecoys(b.log);
+});
+
+test("Worker handoff: hidden list and separate Liepin detail can progress without ever activating the detail tab",async()=>{
+  const br=browser({1:chat({privateGuard:true}),2:{popup:true}});
+  const b=await board(classic(1)+classic(2),{},br.ext);
+  await b.choose(2);await b.review();
+  const visibility=suspendTimers(b);
+  b.click("confirm");visibility.hide();
+  await b.finish(6500);
+  assert.deepEqual(statuses(b),["lpChatStarted","applied"],b.status());
+  assert.equal(visibility.calls(),0);
+  assert.deepEqual(br.log.chatted,[1]);
+  assert.deepEqual(br.log.closes,["list1"]);
+  assert.deepEqual(br.log.sent,[2]);
+  assert.equal(br.tab(),null);
+  noDecoys(br.log);
 });

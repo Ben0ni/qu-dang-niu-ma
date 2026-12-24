@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "去当牛马",
-  "version": "1.7.3",
+  "version": "1.7.5",
   "description": "在自己打开的 BOSS 直聘和猎聘列表按城市与关键词找岗位。猎聘优先投简历，无直接入口时可聊一聊，整批确认后才操作。",
   "content_scripts": [
     {
@@ -12,6 +12,7 @@
       ],
       "js": [
         "rules.js",
+        "activity.js",
         "panel.js",
         "content.js"
       ],
@@ -26,6 +27,7 @@
       ],
       "js": [
         "rules.js",
+        "activity.js",
         "panel.js",
         "liepin-dom.js",
         "liepin.js"

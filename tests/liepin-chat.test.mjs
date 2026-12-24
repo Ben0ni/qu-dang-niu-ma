@@ -313,3 +313,55 @@ test("Upgrading 1.7.0 keeps prior preferences, daily usage and both platforms' h
   assert.equal(ext.local.state.lpSettings.blockedCompanyKeywords,settings.blockedCompanyKeywords);
   assert.deepEqual(records(b),[previous]);
 });
+
+test("Tab diagnostics cannot renew a grant, extend the batch, store arbitrary strings or overwrite with a preview",async()=>{
+  const e=extension(),j={...job(1),action:"apply"};
+  const start={mode:"selected",settings:{},jobs:[j],activity:{background:false}};
+  const {data:{token}}=await send(e,"begin",start);
+  const {data:{until}}=await send(e,"claim",{token,job:j,action:"apply"});
+  const expiry=e.session.state.batch.expires;
+  const activity={background:true,maxDelay:925,reason:"a private value",url:"https://example.invalid",id:j.id};
+  assert.equal((await send(e,"activity",{token:"wrong",activity})).ok,false);
+  assert.equal(e.local.state.lpLastRun.background,false);
+  assert.ok((await send(e,"activity",{token,activity})).ok);
+  assert.equal(e.session.state.batch.expires,expiry);
+  assert.equal(e.session.state.batch.pending.until,until);
+  assert.equal(e.local.state.lpLastRun.background,true);
+  assert.doesNotMatch(JSON.stringify(e.local.state.lpLastRun),/private|invalid|82000001/);
+  e.session.state.batch.expires=0;
+  assert.equal((await send(e,"activity",{token,activity})).ok,false);
+  assert.equal((await send(e,"result",{token,id:j.id,status:"applied"})).ok,false);
+  assert.equal(e.local.state.lpRecords[0].status,"applyUncertain");
+  await send(e,"end",{token,activity:{...activity,reason:"expired"}});
+  const prior=structuredClone(e.local.state.lpLastRun);
+  assert.equal(prior.reason,"expired");
+  const preview=await send(e,"begin",{...start,mode:"scan"});
+  assert.ok((await send(e,"end",{token:preview.data.token,activity})).ok);
+  assert.deepEqual(e.local.state.lpLastRun,prior);
+});
+
+test("The worker validates a wake-up against its original batch at delivery and never renews a lease",async()=>{
+  const e=extension(),start={mode:"selected",settings:{},jobs:[job(1)]};
+  const {data:{token}}=await send(e,"begin",start);
+  const {batch}=e.session.state;
+  for(const ms of [-1,1001,0.2,NaN,"100"]){
+    assert.equal((await send(e,"waitStep",{token,ms})).ok,false);
+  }
+  assert.equal((await send(e,"waitStep",{token:"wrong",ms:0})).ok,false);
+  const foreign={id:"test",tab:{id:24,windowId:4},frameId:0,documentId:"other",url};
+  const msg={scope:"boss-batch-contact",op:"waitStep",token,ms:0};
+  assert.equal((await e.send(msg,foreign)).ok,false);
+  assert.equal((await e.send(msg,{...foreign,documentId:"search",frameId:1})).ok,false);
+  const wake=await send(e,"waitStep",{token,ms:1});
+  assert.deepEqual(wake.data,{ready:true});
+  assert.deepEqual(e.session.state.batch,batch);
+  const late=send(e,"waitStep",{token,ms:750});
+  assert.ok((await send(e,"end",{token})).ok);
+  const next=await send(e,"begin",start);
+  assert.ok(next.ok);
+  assert.equal((await late).ok,false);
+  assert.equal(e.session.state.batch.token,next.data.token);
+  assert.equal(e.local.state.lpRecords,undefined);
+  e.session.state.batch.expires=0;
+  assert.equal((await send(e,"waitStep",{token:next.data.token,ms:0})).ok,false);
+});

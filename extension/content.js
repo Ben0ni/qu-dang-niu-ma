@@ -5,7 +5,6 @@
   if (!R.listKey(location.href) || window.__bossBatchContactLoaded) return;
   window.__bossBatchContactLoaded = true;
 
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const text = (element) => element?.textContent?.replace(/\s+/g, "").trim() || "";
   const isVisible = (element) => {
     if (!element?.isConnected || element.closest("[hidden],[inert],[aria-hidden=true]")) return false;
@@ -88,6 +87,7 @@
     return "";
   }
   function check(run) {
+    run.activity.check();
     if (run.aborted || state.task!==run) throw Error("已手动停止。");
     if (!run.key || nowKey()!==run.key) throw Error("搜索结果已改变，请在新列表重新开始。");
     if (document.querySelectorAll("#boss-batch-contact-plus").length!==1) throw Error("存在重复的助手面板，请仅保留一个版本。");
@@ -96,12 +96,14 @@
     if (why) throw Error(why);
   }
   async function waitFor(run,fn,ms=3200,interval=100) {
-    const until=Date.now()+ms;
+    // Only give page responses more time. Leave pacing and the
+    // service worker's single-use click grants unchanged.
+    const timer=run.activity.timer(ms,ms>=1000 ? ms+4000 : ms);
     while(true) {
       check(run);
       const value=fn();
-      if (value || Date.now()>=until) return value || null;
-      await sleep(Math.min(interval,Math.max(0,until-Date.now())));
+      if (value || timer.left()<=0) return value || null;
+      await run.activity.sleep(Math.min(interval,Math.max(0,timer.left())));
     }
   }
 
@@ -827,7 +829,7 @@
     state.seen=new Set(info.seen);
     state.today=info.today;
     state.history=info.history;
-    ui.history(info.history);
+    ui.history(info.history,info.lastRun);
     ui.counters(state.today,state.settings.daily);
     roster();
   }
@@ -948,7 +950,7 @@
       for(const {node,job} of cards) {
         if(!room()) return;
         if(run.processed.has(job.id)) continue;
-        if (run.processed.size && run.processed.size%25===0) await sleep(0);
+        if (run.processed.size && run.processed.size%25===0) await run.activity.sleep(0);
         check(run);
         run.processed.add(job.id);
         if(counts.get(job.id)>1) {skip(run,"编号重复");continue;}
@@ -976,6 +978,7 @@
       ...plan,token:"",limit:plan.cfg.count,processed:new Set(),aborted:false,touched:Date.now(),
       skips:new Map(),missing:new Map(),twins:new Map(),misses:0,attempted:0,contacted:0,sent:0,requested:0,uncertain:0,reason:""
     };
+    run.activity=globalThis.BBCActivity.track(run,rpc);
     state.running=true;
     state.task=run;
     state.plan=null;
@@ -1004,7 +1007,7 @@
         return;
       }
       if(run.mode!=="scan") {
-        const info=await rpc("begin",{mode:run.mode,settings:run.cfg,jobs:run.selected});
+        const info=await rpc("begin",{mode:run.mode,activity:run.activity.info(),settings:run.cfg,jobs:run.selected});
         run.token=info.token;
         run.limit=info.limit;
         state.seen=new Set(info.seen);
@@ -1014,7 +1017,8 @@
     } catch(e) {
       failure=e.message || "页面没有正常响应。";
     } finally {
-      try {snapshot(run.token?await rpc("end",{token:run.token}):await rpc("read"));}
+      const activity=run.activity.finish(failure || (run.aborted?"已手动停止。":""));
+      try {snapshot(run.token?await rpc("end",{token:run.token,activity}):await rpc("read"));}
       catch(e){failure=failure || e.message;}
       state.running=false;
       state.task=null;

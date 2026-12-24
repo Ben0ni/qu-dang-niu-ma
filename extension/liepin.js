@@ -4,7 +4,6 @@
   const key=()=>R.lpList(location.href);
   if(!key() || window.__niumaLiepinList) return;
   window.__niumaLiepinList=true;
-  const sleep=ms=>new Promise(res=>setTimeout(res,ms));
   const state={key:key(),cfg:R.lpConfig(),today:0,seen:new Set(),
     jobs:[],chosen:new Set(),plan:null,task:null,pending:false,ready:false};
   const ui=globalThis.BBCPanel({
@@ -45,7 +44,7 @@
   function snapshot(data){
     state.today=data.today;
     state.seen=new Set(data.seen);
-    ui.history(data.history);
+    ui.history(data.history,data.lastRun);
     ui.counters(data.today,state.cfg.daily);
     draw();
   }
@@ -82,6 +81,7 @@
     } catch(err) {ui.status(err.message,"warn");}
   }
   function check(run,after=false){
+    run.activity.check();
     if(run.stop || run!==state.task) throw Error(run.stop || "本批已结束。");
     if(!run.key || key()!==run.key) throw Error("搜索条件已改变，请重新查找。");
     if(document.querySelectorAll("#boss-batch-contact-plus").length!==1) throw Error("检测到多个面板，请仅保留一份扩展。");
@@ -152,14 +152,14 @@
       check(run);
       if(!D.visible(row.node) || !D.sameCard(D.readCard(row.node).job,job)) return {outcome:"different"};
       row.node.click();
-      const until=Date.now()+5500;
+      const ready=run.activity.timer(5500,12000);
       let next;
       do {
-        await sleep(125);
+        await run.activity.sleep(125);
         check(run);
         next=D.inspectSplit(job,run.cfg);
         if(!["loading","different"].includes(next.outcome)) break;
-      } while(Date.now()<until);
+      } while(ready.left()>0);
       return next;
     }
     const target=inline(row,job);
@@ -170,12 +170,12 @@
     // Old search cards often reveal only a chat action. Inspect the job
     // header in an inactive tab, never by probing an application endpoint.
     // Keep detail views sequential, including the jobs that get skipped.
-    if(run.lastOpen) await sleep(Math.max(0,run.lastOpen+750-Date.now()));
+    if(run.lastOpen) await run.activity.sleep(Math.max(0,run.lastOpen+750-Date.now()));
     check(run);
     if(!find(job)) return {outcome:"different"};
     await send(run,"openDetail",{job});
     run.lastOpen=Date.now();
-    const until=Date.now()+12000;
+    const loaded=run.activity.timer(12000,18000);
     do {
       check(run);
       const result=await send(run,"readDetail",{id:job.id});
@@ -184,30 +184,32 @@
         throw Error(result.reason || "请先处理猎聘后台页的提示。");
       }
       if(result.outcome!=="loading") return {outcome:result.outcome,detail:true,action:result.action};
-      await sleep(300);
-    } while(Date.now()<until);
+      await run.activity.sleep(300);
+    } while(loaded.left()>0);
     run.keep=true;
     throw Error("猎聘后台详情未就绪，已保留页面。请检查是否要求登录或验证。");
   }
 
   async function waitReceipt(run,job,watch,detail,action) {
-    const until=Date.now()+8500;
+    const receipt=run.activity.timer(8500,21000,detail);
     let received=false;
     do {
       check(run,true);
+      if(watch && receipt.slow()) watch.background=true;
       const res=detail ? await send(run,"detailReceipt",{id:job.id}) :
         D.receipt(watch,watch.read(),job);
       if(action==="chat"){
         if(["lpGreeted","lpChatStarted"].includes(res.outcome)) return {status:res.outcome,problem:res.reason};
         if(res.outcome!=="waiting") return {problem:res.reason || "未收到猎聘的沟通确认，请查看站内消息。"};
-        await sleep(180);
+        await run.activity.sleep(180);
         continue;
       }
       if(res.outcome==="applied") return {applied:true};
       if(res.received) received=true;
       if(res.outcome!=="waiting") return {applied:received,problem:res.reason || "无法确认猎聘投递结果。"};
-      await sleep(180);
-    } while(Date.now()<until);
+      await run.activity.sleep(180);
+    } while(receipt.left()>0);
+    check(run,true);
     if(action==="chat") return {problem:"无法确认开聊结果或窗口状态，请在猎聘消息中核实，不自动重试。"};
     return {applied:received,problem:received?"已投递，成功弹窗尚未关闭。":"未收到明确投递回执，已停止，不会重投。"};
   }
@@ -276,13 +278,13 @@
       if((box===document.scrollingElement || box===document.documentElement) && window.scrollTo) window.scrollTo({top:to,behavior:"instant"});
       else box.scrollTop=to;
     }
-    if(to<max-2) {await sleep(150);return box.scrollTop>old+1;}
-    const end=Date.now()+2250;
+    if(to<max-2) {await run.activity.sleep(150);return box.scrollTop>old+1;}
+    const moreCards=run.activity.timer(2250,5500);
     do {
-      await sleep(250);
+      await run.activity.sleep(250);
       check(run);
       if(D.cards().some(r=>r.job && !run.processed.has(r.job.id))) return true;
-    } while(Date.now()<end);
+    } while(moreCards.left()>0);
     return false;
   }
   async function handle(run,j) {
@@ -315,7 +317,7 @@
       for(const j of run.selected) {
         if(!run.preview && run.attempted>=run.limit) break;
         await handle(run,j);
-        if(!run.preview && run.attempted<run.limit) await sleep(600);
+        if(!run.preview && run.attempted<run.limit) await run.activity.sleep(600);
       }
       return;
     }
@@ -325,7 +327,7 @@
       check(run);
       await beat(run);
       const rows=D.cards();
-      if(!rows.length && !moves && empty++<8) {await sleep(300);continue;}
+      if(!rows.length && !moves && empty++<8) {await run.activity.sleep(300);continue;}
       if(!rows.length && !moves) throw Error("未识别到猎聘搜索卡片，请确认在「职位」搜索结果页，且列表已加载。");
       const counts=new Map();
       for(const {job} of rows) if(job) counts.set(job.id,1+(counts.get(job.id)||0));
@@ -346,8 +348,8 @@
           if(/^[\u3400-\u9fff]{2,8}$/.test(city)) run.outside.add(city);
         }
         await handle(run,row.job);
-        if(run.processed.size%8===0) {progress(run);await sleep(0);}
-        if(!run.preview && room() && run.attempted && state.seen.has(id)) await sleep(600);
+        if(run.processed.size%8===0) {progress(run);await run.activity.sleep(0);}
+        if(!run.preview && room() && run.attempted && state.seen.has(id)) await run.activity.sleep(600);
       }
       if(!room()) break;
       progress(run);
@@ -362,6 +364,7 @@
   async function start(plan) {
     const run={...plan,preview:["scan","probe"].includes(plan.mode),skips:new Map(),invalid:new WeakSet(),invalidCount:0,outside:new Set(),inCity:0,
       processed:new Set(),attempted:0,examined:0,applied:0,greeted:0,started:0,uncertain:0,misses:0,touched:Date.now(),token:""};
+    run.activity=globalThis.BBCActivity.track(run,rpc);
     state.task=run;
     state.plan=null;
     ui.tab(run.selected.length?"list":"prefs");
@@ -370,7 +373,7 @@
     try {
       if(plan.mode==="scan") clearJobs();
       check(run);
-      const x=await rpc("begin",{mode:run.mode,jobs:run.selected,settings:run.cfg,
+      const x=await rpc("begin",{mode:run.mode,activity:run.activity.info(),jobs:run.selected,settings:run.cfg,
         allowChat:run.mode==="selected" && run.confirmed===true && run.selected.some(j=>j.action==="chat")});
       run.token=x.token;
       run.limit=Math.min(x.limit,run.previewLimit || x.limit);
@@ -379,8 +382,9 @@
       await process(run);
     } catch(e) {failure=e.message || "猎聘页面响应异常。";}
     finally {
+      const activity=run.activity.finish(failure || run.stop);
       try {
-        snapshot(run.token ? await send(run,"end",{keepDetail:!!run.keep}) : await rpc("read"));
+        snapshot(run.token ? await send(run,"end",{keepDetail:!!run.keep,activity}) : await rpc("read"));
       } catch(e) {draw();failure ||= e.message;}
       state.task=null;
       ui.running(false);
